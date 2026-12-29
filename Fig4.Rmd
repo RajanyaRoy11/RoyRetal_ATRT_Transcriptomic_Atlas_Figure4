@@ -1,0 +1,648 @@
+---
+title: "ATRT Fig4 scripts"
+output: html_notebook
+---
+```{r}
+library(reshape2)
+library(NMF)
+library(ggplot2)
+library(ggpubr)
+library(scales)
+library(writexl)
+library(readxl)
+library(pals)
+library(RColorBrewer)
+library(viridis)
+library(Seurat)
+library(SeuratWrappers)
+library(tidyverse)
+library(pheatmap)
+library(dittoSeq)
+library(BiocManager)
+library(archive)
+library(readr)
+library(dplyr)
+library(tidyr)
+library(DESeq2)
+library(tibble)
+library(biomaRt)
+library(cowplot)
+library(sctransform)
+library(Hmisc)
+library(openxlsx)
+library(monocle3)
+library(htmltools)
+library(ggalluvial)
+library(circlize)
+library(ComplexHeatmap)
+library(org.Mm.eg.db)
+library(org.Hs.eg.db)
+library(clusterProfiler)
+library(DOSE)
+library(enrichplot)
+library(FNN)
+library(spdep)
+```
+
+
+
+```{r}
+##Fig 4a
+dir <- getwd()
+TYR <- readRDS(file.path(dir,"ATRTTYRall_FRP.rds"))
+DefaultAssay(TYR) <- "RNA"
+Idents(TYR) <- "Cluster_Anno"
+
+DimPlot(TYR, cols = c("Cl1"="lightsalmon","Cl2"="lightblue","Cl3"="deepskyblue","Cl4"="skyblue","Cl6"="darkblue",
+                       "Cl7"="aquamarine","Cl5"="cadetblue","Cl8"="#e5e5e5","TME"="lavender"))+
+  guides(fill = guide_legend(override.aes = list(shape = 21, size = 5)),color = guide_legend(ncol = 1,override.aes = list(size = 5))) +
+  theme(legend.text = element_text(size = 12), legend.position = "right",
+        legend.title = element_text(size = 14)
+  )
+
+```
+
+
+```{r}
+## Fig4b
+toPlot = read_xlsx(paste0(file.path(dir,"Tum_Heatmap.xlsx")), sheet=1,col_names = F)[,1]
+toPlot <- as.data.frame(toPlot)
+toPlot <- unique(toPlot)
+toPlot <- subset(toPlot, toPlot != "")
+for (i in 1:ncol(toPlot)) {
+  
+  DefaultAssay(TYR) <- "RNA"
+  
+  chosen = toPlot[,i]
+  chosen = subset(chosen, chosen != "")
+  
+  clusterList <- c("Cl1","Cl2","Cl3","Cl4","Cl5","Cl6","Cl7", "Cl8") # change clusters here
+  
+  TYR@active.ident <- factor(TYR@active.ident, levels = clusterList)
+  
+  genes.all = chosen
+  samples.integrated = TYR
+  
+  # subset data to only interesting clusters
+  cells1 <- colnames(samples.integrated)[samples.integrated$Cluster_Anno %in% clusterList]
+  heat.clusts <- samples.integrated[, c(cells1)]
+  
+  
+  clust4heat <- as.character(heat.clusts$Cluster_Anno)
+  names(clust4heat) <- colnames(heat.clusts)
+  
+  table(clust4heat)
+  heat.clusts$clusters <- clust4heat
+  
+  clust_mat <- GetAssayData(heat.clusts, slot = "data", assay = "RNA")
+  dim(clust_mat)
+  
+  clustTemp <- clust_mat[row.names(clust_mat) %in% genes.all,]
+  dim(clustTemp)
+  
+  # order cells by cluster
+  ord.clusters <- factor(clust4heat, levels = clusterList, ordered = T)
+  
+  clustTemp <- clustTemp[, names(ord.clusters)]
+  
+  
+  ## aggregate cluster by computing average
+  
+  mat <- as.data.frame(t(as.matrix(clustTemp)))
+  
+  mat$cluster <- ord.clusters
+  
+  mean.mat <- aggregate(. ~ cluster, mat, mean)
+  rownames(mean.mat) <- mean.mat$cluster
+  
+  annotation_col <- data.frame(cluster= mean.mat$cluster, row.names = rownames(mean.mat))
+  
+  mean.mat <- mean.mat[,-1]
+  mean.mat <- t(as.matrix(mean.mat))
+  
+  genesHelper = data.frame("genes" = genes.all, "ID" = 1:length(genes.all))
+  genesData = as.data.frame(mean.mat)
+  genesData$genes = row.names(genesData)
+  genesFull = merge(genesData, genesHelper)
+  genesFull = genesFull[order(genesFull$ID),]
+  row.names(genesFull) = genesFull$genes
+  genesFull$ID = NULL
+  genesFull$genes = NULL
+  genesFull = as.matrix(genesFull)
+  
+  
+  pheatmap::pheatmap(genesFull, scale = "row", cluster_rows = F, cluster_cols = F,   
+           annotation_col = annotation_col, annotation_names_row = F,
+           show_rownames = T, show_colnames = F,annotation_colors =list(cluster=c("Cl1"="lightsalmon","Cl2"="lightblue","Cl3"="deepskyblue","Cl4"="skyblue","Cl6"="darkblue",
+                                                                                  "Cl7"="aquamarine","Cl5"="cadetblue","Cl8"="#e5e5e5")),  filename = paste(file.path(dir, "Heatmap.pdf")) ,
+           color=colorRampPalette(c("khaki", "white", "darkmagenta"))(50), width =6 , height = 12)
+} 
+dev.off()
+##################################################################################
+# GO terms
+group1 <- data.frame(
+  Term = c("forebrain development", "regulation of neurogenesis", "neuron fate commitment"),
+  Count = c(18.1, 9.5, 6.2),
+  Group = "Cl1"
+)
+
+group2 <- data.frame(
+  Term = c( "extracellular structure organization","skeletal system morphogenesis","forebrain development"),
+  Count = c(20.6, 6.1, 4.7),
+  Group = "Cl2"
+)
+
+group3 <- data.frame(
+  Term = c( "cilium organization","axoneme assembly","extracellular transport"),
+  Count = c(68.3, 48.7, 33.7),
+  Group = "Cl3"
+)
+
+group4 <- data.frame(
+  Term = c( "developmental pigmentation","regulation of stem cell proliferation","epithelial tube morphogenesis"),
+  Count = c(6.2, 5.3, 4.5),
+  Group = "Cl4"
+)
+
+group5 <- data.frame(
+  Term = c( "chromosome segregation","mitotic cell cycle phase transition","DNA replication"),
+  Count = c(82.6, 38.3, 24.4),
+  Group = "Cl5"
+)
+group6 <- data.frame(
+  Term = c( "response to hypoxia","regulation of apoptotic signaling pathway","response to unfolded protein"),
+  Count = c(18.4, 11.6, 5.9),
+  Group = "Cl6"
+)
+
+group7 <- data.frame(
+  Term = c( "cell-matrix adhesion","mesenchyme development","wound healing"),
+  Count = c(7.1, 6.9, 6.1),
+  Group = "Cl7"
+)
+go_data <- bind_rows(group1, group2, group3, group4, group5, group6, group7)
+
+# Plot
+ggplot(groupx, aes(x = Count, y = fct_reorder(Term, Count), fill = Group)) +#change the 'groupx' (group no.) to whichever you want to plot
+  geom_col() +
+  labs(x = "-log10(pval)",
+       y = "GO Term") +
+  theme_classic() +
+  geom_vline(xintercept = 0, color = "black", size = 0.5) + 
+  scale_fill_manual(values = c("Clx"="darkblue")) + #change 'Clx' (Cluster no.) and corresponding color to whichever you want to plot
+  theme(legend.position = "none",
+        legend.text = element_text(size = 14),
+        legend.title = element_blank(),
+        axis.text.y = element_text(size = 12, face = "bold",hjust = 1),  # y-axis (GO terms)
+        axis.text.x = element_text(size = 12, face = "bold"),  # x-axis (counts)
+        axis.title = element_text(size = 14),
+        plot.title = element_blank(),
+        axis.line.y = element_blank())
+```
+
+
+```{r}
+#Fig 4c
+Idents(TYR) <- "Cluster_Anno"
+TYR_Tum_Clust <- c("Cl4","Cl3", "Cl5")
+TYR_sub <- subset(TYR, subset = Cluster_Anno %in% TYR_Tum_Clust)
+TYR_sub <- Seurat::AddModuleScore(TYR_sub, features = list(c("MITF","TYR","OCA2","GPNMB")), name = "Pigmentation", ctrl = 50)
+TYR_sub$Pigmentation_group <- ifelse(
+  TYR_sub$Pigmentation1 > 0.1,
+  "Pig_high OTX2+",
+  "Pig_low OTX2+"
+)
+
+Idents(TYR_sub) <- "Pigmentation_group"
+markers <- FindMarkers(TYR_sub, ident.1 = "Pig_high OTX2+",ident.2 = "Pig_low OTX2+", test.use = "MAST")
+markers <- markers[markers$p_val_adj < 0.05, ]
+markers <- markers[!is.na(markers$p_val_adj), ]
+markers <- data.frame(gene=rownames(markers), markers)
+write_xlsx(markers, path = paste0(file.path(dir,"Pighigh_vs_PigLow_0_Cl3-5.xlsx")))
+
+geneClusters = read.csv(file.path(dir,"Pighigh_vs_PigLow_0_Cl3-5.csv"), header = TRUE, sep=";")
+ck <- clusterProfiler::compareCluster(geneClusters, fun = "enrichGO", keyType = "SYMBOL", ont = "BP", readable = FALSE, OrgDb = org.Hs.eg.db)
+selected_categories <- ck@compareClusterResult$Description[c(5,6,48,77,104, 126,149,369,397,399,419)]
+# Create the dotplot, ensuring the arguments are passed correctly
+options(enrichplot.colours = c("darkmagenta", "lightyellow"))
+plot <- dotplot(ck, 
+                font.size = 12, 
+                showCategory = selected_categories)
+
+# Customize the color scale using 'ggplot2'
+plot
+```
+
+
+```{r}
+#Fig 4d
+expression_file <-file.path(dir,"data_rna_seq_v2_mrna.txt")
+clinical_file <- file.path(dir,"check.txt")
+expr_data <- read.delim(expression_file, header = T,row.names = 1)
+clinical_data <- read.delim(clinical_file, header = T)
+
+#check data
+head(expr_data)
+head(clinical_data)
+
+clinical_data2<-clinical_data[5:length(clinical_data[,1]),]
+colnames(clinical_data2)<-clinical_data[4,]
+
+#restructure data
+  expr_data2<-expr_data
+  colN<- colnames(expr_data2)
+  for (i in 1:length(colN)) {
+    
+    if(startsWith(colN[i], "X")){
+      colN[i] <-substring(colN[i],2)} else {
+        colN[i]<- colN[i]
+      }
+    
+    colN[i]<-gsub("\\.","-",colN[i])
+  } 
+  colnames(expr_data2)<-colN
+  
+  
+ #check which different categories of informations are available 
+  unique(colnames(clinical_data2))
+  head(clinical_data2)
+  
+
+  unique(clinical_data2$MOLECULAR_SUBTYPE)
+  #now pick the the individual subcategories inside the metadatacolumn you want to filter e.g.:
+  
+  Toinclude<-c("ATRT, MYC","ATRT, SHH","ATRT, TYR" )
+  
+  #fetch the data
+  clinical_d_filtered<- clinical_data2[clinical_data2$MOLECULAR_SUBTYPE %in% Toinclude,]
+
+  #now we want to only have the expression data of samples we just chose in the clinical data 
+  metadata_sample_ids <- clinical_d_filtered$SAMPLE_ID
+ ## metadata_sample_ids <- clinical_data2$SAMPLE_ID
+  filtered_expr_data2 <- expr_data2[,colnames(expr_data2) %in% metadata_sample_ids]
+  
+  #filter clinical data a second time for maximal overlap
+  Toinclude2 <- colnames(filtered_expr_data2)
+  clinical_d_filtered2<-  clinical_d_filtered[ clinical_d_filtered$SAMPLE_ID %in% Toinclude2,]
+  
+  #since some Sample Ids are duplicated, only keep representative entrys
+  clinical_d_filtered3 <- clinical_d_filtered2 %>%
+    distinct(SAMPLE_ID, .keep_all =TRUE)
+  
+
+  ###ANALYSE!####
+  
+  counts <- filtered_expr_data2
+  
+  counts_log<- log2(counts + 1)
+  
+  markers <-c("SNCA","IER3","GSTP1","TFAP2A","GDF15","FTH1","JUN","FOS","BCL2")
+
+  # When you want to plot a GROUP of markers
+  signature_expression <- colMeans(counts_log[markers,])
+  head(signature_expression)
+  data <- data.frame(Signaturescore = signature_expression)
+  data$SAMPLE_ID <- names(signature_expression)
+  colnames(data)[1]<- "ROS_score"
+  signature_expression <- colMeans(counts_log[markers,])
+  head(signature_expression)
+  
+  mdata <- merge( clinical_d_filtered3, data, by= "SAMPLE_ID")
+ 
+  
+  #check options you can group by 
+ 
+  unique(clinical_data2$MOLECULAR_SUBTYPE)
+  
+  
+  #set a color palette for your subtypes
+  color_subtype1 <- c("ATRT, MYC" ="palegreen",
+                     "ATRT, SHH" = "lightcoral",
+                     "ATRT, TYR"= "skyblue")
+  
+  
+  #set order of the x-axis
+  mdata$MOLECULAR_SUBTYPE <- factor(mdata$MOLECULAR_SUBTYPE, levels = c("ATRT, MYC","ATRT, SHH","ATRT, TYR"))
+  clusterList = c("ATRT, MYC","ATRT, SHH","ATRT, TYR")
+  mdata2 <- subset(mdata, subset = MOLECULAR_SUBTYPE%in% clusterList)
+  
+  # Boxplot
+  Title <- "ROS metabolism gene score"
+ ggplot(mdata2,aes(x = MOLECULAR_SUBTYPE, y = mdata2$ROS_score, fill = MOLECULAR_SUBTYPE)) +
+    geom_boxplot()+
+    geom_jitter(size= 2, alpha=0.9, width = 0.2,color = "black")+    #toggle jitter if necessary 
+    ggtitle(Title)+
+    ylab("log2(1+counts)")+
+    scale_fill_manual(values = color_subtype1, name ="")+
+    theme_classic()+
+    theme(axis.title.x = element_blank(),
+          plot.title = element_text(size = 12, vjust = 3, hjust = 0),
+          axis.title.y = element_text(size = 12),
+          axis.text.x = element_text(size = 12),
+          axis.text.y = element_text(size = 12),
+          legend.title = element_text(size = 12),
+          legend.position = "none",
+          legend.text = element_text(size = 12))
+  
+  tiff(paste0(file.path(dir,"ROS_score_BoxPlot.tiff")), width = 300, height = 450)
+  dev.off()
+          
+  results <- aov(ROS_score~ MOLECULAR_SUBTYPE, data = mdata2)
+  summary(results)
+  TK<-TukeyHSD(results)
+  TK
+
+```
+
+```{r}
+#Fig 4e
+TYR_sub <- Seurat::AddModuleScore(TYR_sub, features = list(c("SNCA","IER3","GSTP1","TFAP2A","GDF15","FTH1","JUN","FOS","BCL2")), name = "ROSscore", ctrl = 50)
+
+meta_all <- TYR_sub@meta.data
+patient_ros <- meta_all %>%
+  filter(Pigmentation_group %in% c("Pig_high OTX2+","Pig_low OTX2+")) %>%
+  group_by(orig.ident, Pigmentation_group) %>%
+  summarise(
+    mean_ROS = mean(ROSscore1, na.rm = TRUE), 
+    median_ROS = median(ROSscore1, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  )
+
+patient_wide <- patient_ros %>%
+  dplyr::select(
+    orig.ident,
+    Pigmentation_group,
+    mean_ROS
+  ) %>%
+  pivot_wider(
+    names_from = Pigmentation_group,
+    values_from = mean_ROS
+  )
+
+patient_wide
+
+patient_wide
+wt <- wilcox.test(
+  patient_wide$`Pig_low OTX2+`,
+  patient_wide$`Pig_high OTX2+`,
+  paired = TRUE,
+  exact = FALSE
+)
+pval <- wt$p.value
+label <- paste0("Paired Wilcoxon\np = ", signif(pval, 3))
+library(ggpubr)
+
+ggplot(patient_ros,
+       aes(x = Pigmentation_group,
+           y = mean_ROS,
+           group = orig.ident)) +
+  labs(x=NULL,
+       y="Mean Oxidative Stress module score")+
+  geom_line(color = "mediumvioletred") +
+  geom_point(size = 3) +
+  stat_pvalue_manual(
+    data = data.frame(
+      group1 = "Pig_low OTX2+",
+      group2 = "Pig_high OTX2+",
+      y.position = max(patient_ros$mean_ROS) + 0.08,
+      label = paste0("p = ", signif(pval,3))
+    ),
+    tip.length = 0.01
+  ) +
+  theme_classic()
+```
+
+
+```{r}
+#Fig 4f
+TYR$Sample_ID <- paste0(colnames(TYR),"_", TYR$new_clustering)
+Idents(TYR) <- "Cluster_Anno_ST"
+clust <- c("Cl4","Cl3", "Cl5","Neu","Ast", "Lymphoid","Myeloid","Vascular","CP")
+TYR_sub <- subset(TYR, subset = Cluster_Anno_ST %in% clust)
+DimPlot(TYR_sub, group.by = "Cluster_Anno_ST")
+
+TYR_sub <- Seurat::AddModuleScore(TYR_sub, features = list(c("MITF","TYR","OCA2","GPNMB")), name = "Pigmentation", ctrl = 50)
+TYR_sub$Pigmentation_group <- ifelse(
+  TYR_sub$Pigmentation1 > 0.1,
+  "Pig_high",
+  "Pig_low"
+)
+
+TYR_sub$Pigmentation_group <- factor(
+  TYR_sub$Pigmentation_group,
+  levels = c("Pig_low", "Pig_high")
+)
+
+Idents(TYR_sub) <- "Cluster_Anno"
+TYR_Tum_Clust_OTX2 <- c("Cl4","Cl3", "Cl5")
+TYR_sub_OTX2 <- subset(TYR_sub, subset = Cluster_Anno %in% TYR_Tum_Clust_OTX2)
+DimPlot(TYR_sub_OTX2)
+
+TYR_sub_OTX2$Anno_LR <- paste0(TYR_sub_OTX2$Cluster_Anno,"_", TYR_sub_OTX2$Pigmentation_group)
+meta <- TYR_sub_OTX2@meta.data
+
+Idents(TYR_sub) <- "Cluster_Anno_ST"
+TYR_TME_Clust <- c("Neu","Ast", "Lymphoid","Myeloid","Vascular","CP")
+TYR_TME <- subset(TYR_sub, subset = Cluster_Anno_ST %in% TYR_TME_Clust)
+DimPlot(TYR_TME, group.by = "Cluster_Anno_ST")
+
+TYR_TME$Anno_LR <-TYR_TME$Cluster_Anno_ST
+meta_TME <- TYR_TME@meta.data
+
+metadata_all1 <- rbind(meta, meta_TME)
+metadata_all1<-subset(metadata_all1,select= c("Sample_ID","Anno_LR"))
+metadata_all <- TYR_sub@meta.data
+metadata_all <- metadata_all %>%
+  left_join(metadata_all1, by=c("Sample_ID" = "Sample_ID"))
+
+TYR_sub$Anno_LR <- metadata_all$Anno_LR
+DimPlot(TYR_sub, group.by = "Anno_LR")
+
+Idents(TYR_sub) <- "Anno_LR"
+TYR_sub_1 <- RenameIdents(TYR_sub, "Cl3_Pig_high"="Pig_high","Cl4_Pig_high"="Pig_high","Cl5_Pig_high"="Pig_high",
+                          "Cl3_Pig_low"="Pig_low","Cl4_Pig_low"="Pig_low","Cl5_Pig_low"="Pig_low","Ast"="Ast", "CP"="CP",
+                          "Lymphoid"="Lymphoid","Myeloid"="Myeloid","Neu"="Neu","Vascular"="Vascular")
+TYR_sub_1$Anno_LR_group <- TYR_sub_1@active.ident
+
+DimPlot(TYR_sub_1, group.by = "Anno_LR_group")
+
+sobj_519 <- readRDS(file.path(dir,"TYR_ST_519.rds"))
+TYR1 <- TYR_sub_1
+TYR1 <- UpdateSeuratObject(TYR1)
+TYR1[['integrated']] <- as(object=TYR1[['integrated']], Class ="SCTAssay")
+DefaultAssay(TYR1) <- "integrated"
+anchors <- FindTransferAnchors(reference = TYR1, query = sobj_519, normalization.method = "SCT",dims = 1:20, reference.reduction = "pca",
+                               recompute.residuals = FALSE)
+predictions.assay <- TransferData(anchorset = anchors, refdata =TYR1$Anno_LR_group)
+
+sobj_519$Anno_LR<- predictions.assay$predicted.id ##### repeat this for all samples individually
+Idents(sobj_519) <- "Anno_LR"
+SpatialDimPlot(sobj_519,image.alpha = 0, cells.highlight = CellsByIdentities(object = sobj_519, idents = c("Pig_high","Pig_low", "Neu","Ast","Lymphoid","Myeloid","Vascular","CP")),          
+               pt.size.factor = 3.1,cols.highlight = c("Neu"="orangered","Pig_low"="skyblue","Pig_high"="darkblue",
+                                                       "Lymphoid"="blueviolet",
+                                                       "Myeloid"="gold","Vascular"="darkred", "CP"="steelblue","Ast"="orange"), facet.highlight = )+
+  guides(fill = guide_legend(override.aes = list(shape = 21, size = 5),title = "Clusters",
+                             ncol = 1)) +theme(
+                               legend.text = element_text(size = 12), 
+                               legend.title = element_text(size = 14)
+                             )
+sobj_TYR <- readRDS(file.path(dir,"sobj_TYR.rds")) #load the merged ATRT-TYR spatial seurat object
+metadata_all <- sobj_TYR_sub@meta.data
+
+metadata_xx <- sobj_xx@meta.data
+metadata_xx <-subset(metadata_xx,select= c("Sample_ID","Anno_LR"))
+
+metadata_all1 <- rbind(metadata_519,metadata_531,metadata_674)
+metadata_all <- metadata_all %>%
+  left_join(metadata_all1, by=c("Sample_ID" = "Sample_ID"))
+sobj_TYR$Anno_LR <- metadata_all$Anno_LR ### transferring annotations of individual samples to the merged one
+
+
+genes <- c(
+  "GDF15","EGR1"
+)
+
+df_long <- FetchData(
+  object = sobj_TYR,
+  vars = c(genes, "Anno_LR")
+)
+
+df_long <- df_long %>%
+  pivot_longer(
+    cols = -Anno_LR,
+    names_to = "Gene",
+    values_to = "Expression"
+  )
+
+# Keep only Pig_high and Pig_low for the statistical calculation
+df_pig <- df_long %>%
+  filter(Anno_LR %in% c("Pig_high", "Pig_low"))
+
+# Make sure order is Pig_low -> Pig_high
+df_pig$Anno_LR <- factor(
+  df_pig$Anno_LR,
+  levels = c("Pig_low", "Pig_high")
+)
+
+stat.df <- df_pig %>%
+  group_by(Gene) %>%
+  summarise(
+    pval = wilcox.test(
+      Expression ~ Anno_LR,
+      data = cur_data(),
+      exact = FALSE
+    )$p.value,
+    
+    y.position = max(
+      Expression,
+      na.rm = TRUE
+    ) * 1.15,
+    
+    .groups = "drop"
+  ) %>%
+  mutate(
+    group1 = "Pig_low",
+    group2 = "Pig_high",
+    
+    label = paste0(
+      "p = ",
+      format.pval(
+        pval,
+        digits = 3,
+        eps = 0.001
+      )
+    )
+  )
+
+stat.df
+summary_pig <- df_pig %>%
+  group_by(Gene, Anno_LR) %>%
+  summarise(
+    n = n(),
+    mean = mean(Expression, na.rm = TRUE),
+    median = median(Expression, na.rm = TRUE),
+    sd = sd(Expression, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+summary_pig
+ggplot(
+  df_long,
+  aes(
+    x = Anno_LR,
+    y = Expression,
+    fill = Anno_LR
+  )
+) +
+  
+  geom_violin(
+    trim = FALSE
+  ) +
+  
+  geom_boxplot(
+    width = 0.08,
+    outlier.shape = NA,
+    fill = "white"
+  ) +
+  
+  scale_fill_manual(
+    values = c(
+      "Neu" = "orangered",
+      "Pig_low" = "skyblue",
+      "Pig_high" = "darkblue",
+      "Lymphoid" = "blueviolet",
+      "Myeloid" = "gold",
+      "Vascular" = "darkred",
+      "CP" = "steelblue",
+      "Ast" = "orange"
+    )
+  ) +
+  
+  stat_pvalue_manual(
+    stat.df,
+    label = "label",
+    xmin = "group1",
+    xmax = "group2",
+    y.position = "y.position",
+    tip.length = 0.01,
+    inherit.aes = FALSE
+  ) +
+  
+  facet_wrap(
+    ~ Gene,
+    ncol = 2,
+    scales = "free_y"
+  ) +
+  
+  theme_classic() +
+  
+  labs(
+    x = "Pigmentation group",
+    y = "Expression"
+  ) +
+  
+  theme(
+    strip.text = element_text(
+      face = "bold",
+      size = 11
+    ),
+    
+    axis.title = element_text(
+      size = 11
+    ),
+    
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      size = 10
+    ),
+    
+    axis.text.y = element_text(
+      size = 10
+    ),
+    
+    legend.position = "none"
+  )
+```
+
